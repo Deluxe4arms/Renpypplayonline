@@ -1,5 +1,5 @@
 from pathlib import Path
-from uuid import uuid4
+from uuid import UUID, uuid4
 import os, shutil, zipfile, tempfile, subprocess, shlex
 from fastapi import FastAPI, UploadFile, File, HTTPException, Request
 from fastapi.responses import HTMLResponse, FileResponse
@@ -10,12 +10,38 @@ from app.analyzer import analyze_game
 BASE = Path(__file__).resolve().parent.parent
 UPLOADS = BASE / "data" / "uploads"
 BUILDS = BASE / "data" / "builds"
+BUNDLED_BUILDS = BASE / "app" / "static" / "games"
 UPLOADS.mkdir(parents=True, exist_ok=True)
 BUILDS.mkdir(parents=True, exist_ok=True)
 MAX_UPLOAD_MB = int(os.getenv("MAX_UPLOAD_MB", "500"))
+BUILT_IN_GAME_REPORTS = {
+    "expanded-steinsgate": {
+        "is_renpy": True,
+        "title": "Expanded Steins Gate",
+        "engine_version": "Built with Ren'Py 8.5.3",
+        "python_generation": "Python 3",
+        "files": {".rpy": 5, ".rpyc": 5},
+        "warnings": [],
+        "web_readiness": "Browser-tested local build",
+        "recommended_runtime": "Modern browser with WebAssembly",
+    },
+}
 app = FastAPI(title="Universal Ren'Py Emulator MVP", version="0.1.0")
 app.mount("/static", StaticFiles(directory=BASE / "app" / "static"), name="static")
 templates = Jinja2Templates(directory=BASE / "app" / "templates")
+
+
+def build_directory(game_id: str) -> Path | None:
+    if game_id in BUILT_IN_GAME_REPORTS:
+        return BUNDLED_BUILDS / game_id
+    try:
+        normalized_id = str(UUID(game_id))
+    except ValueError:
+        return None
+    if normalized_id != game_id.lower():
+        return None
+    return BUILDS / normalized_id
+
 
 def safe_extract_zip(zip_path: Path, destination: Path):
     destination_resolved = destination.resolve()
@@ -91,6 +117,13 @@ async def upload_game(file: UploadFile = File(...)):
 @app.get("/api/games")
 async def list_games():
     items = []
+    for game_id, report in BUILT_IN_GAME_REPORTS.items():
+        if (BUNDLED_BUILDS / game_id / "index.html").is_file():
+            items.append({
+                "game_id": game_id,
+                "report": report,
+                "has_web_build": True,
+            })
     for game_root in UPLOADS.iterdir():
         extracted = game_root / "extracted"
         if not game_root.is_dir() or not extracted.is_dir():
@@ -110,6 +143,8 @@ async def list_games():
 
 @app.get("/api/games/{game_id}")
 async def get_game(game_id: str):
+    if game_id in BUILT_IN_GAME_REPORTS and (BUNDLED_BUILDS / game_id / "index.html").is_file():
+        return {"game_id": game_id, "report": BUILT_IN_GAME_REPORTS[game_id]}
     root = UPLOADS / game_id / "extracted"
     if not root.is_dir():
         raise HTTPException(404, "Game not found.")
@@ -152,8 +187,8 @@ async def convert_game(game_id: str):
 
 @app.get("/play/{game_id}", response_class=HTMLResponse)
 async def play_page(game_id: str):
-    build = BUILDS / game_id
-    if not build.is_dir():
+    build = build_directory(game_id)
+    if build is None or not build.is_dir():
         raise HTTPException(404, "No web build exists for this game yet.")
     index = build / "index.html"
     if not index.is_file():
@@ -176,7 +211,10 @@ iframe{{width:100%;height:100%;border:0;background:#000}}.screen{{flex:1;min-hei
 
 @app.get("/builds/{game_id}/{asset_path:path}")
 async def build_asset(game_id: str, asset_path: str):
-    base = (BUILDS / game_id).resolve()
+    build = build_directory(game_id)
+    if build is None or not build.is_dir():
+        raise HTTPException(404, "Build not found.")
+    base = build.resolve()
     target = (base / asset_path).resolve()
     if base not in target.parents and target != base:
         raise HTTPException(400, "Invalid path.")

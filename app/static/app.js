@@ -39,7 +39,7 @@ function renderReport(result){
  reportContent.innerHTML=`<div class="report-grid">${stats.map(([k,v])=>`<div class="stat"><small>${escapeHtml(k)}</small><strong>${escapeHtml(v)}</strong></div>`).join("")}</div>
  <h3>File inventory</h3><div class="report-grid">${Object.entries(r.files).filter(([,v])=>v>0).map(([k,v])=>`<div class="stat"><small>${escapeHtml(k)}</small><strong>${v}</strong></div>`).join("")||"<p>No recognized files counted.</p>"}</div>
  <h3>Warnings and notes</h3><ul>${(r.warnings.length?r.warnings:["No static-analysis warnings. This does not prove runtime compatibility."]).map(x=>`<li class="warning">${escapeHtml(x)}</li>`).join("")}</ul>
- <p class="muted">Static analysis only. The game has not been launched or fully tested.</p>`;
+ <p class="muted">${r.web_readiness==="Browser-tested local build"?"The bundled browser build was smoke-tested locally and reached gameplay; a full playthrough was not tested.":"Static analysis only. The game has not been launched or fully tested."}</p>`;
 }
 function escapeHtml(value){return String(value??"").replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));}
 loadLibrary();
