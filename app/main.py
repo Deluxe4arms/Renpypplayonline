@@ -1,0 +1,185 @@
+from pathlib import Path
+from uuid import uuid4
+import os, shutil, zipfile, tempfile, subprocess, shlex
+from fastapi import FastAPI, UploadFile, File, HTTPException, Request
+from fastapi.responses import HTMLResponse, FileResponse
+from fastapi.staticfiles import StaticFiles
+from fastapi.templating import Jinja2Templates
+from app.analyzer import analyze_game
+
+BASE = Path(__file__).resolve().parent.parent
+UPLOADS = BASE / "data" / "uploads"
+BUILDS = BASE / "data" / "builds"
+UPLOADS.mkdir(parents=True, exist_ok=True)
+BUILDS.mkdir(parents=True, exist_ok=True)
+MAX_UPLOAD_MB = int(os.getenv("MAX_UPLOAD_MB", "500"))
+app = FastAPI(title="Universal Ren'Py Emulator MVP", version="0.1.0")
+app.mount("/static", StaticFiles(directory=BASE / "app" / "static"), name="static")
+templates = Jinja2Templates(directory=BASE / "app" / "templates")
+
+def safe_extract_zip(zip_path: Path, destination: Path):
+    destination_resolved = destination.resolve()
+    with zipfile.ZipFile(zip_path) as archive:
+        for member in archive.infolist():
+            target = (destination / member.filename).resolve()
+            if target != destination_resolved and destination_resolved not in target.parents:
+                raise HTTPException(400, "Unsafe archive path detected; upload rejected.")
+            # Reject symlink entries.
+            mode = member.external_attr >> 16
+            if (mode & 0o170000) == 0o120000:
+                raise HTTPException(400, "Symbolic links are not accepted in uploaded ZIP files.")
+        archive.extractall(destination)
+
+def locate_game_root(root: Path) -> Path:
+    if (root / "game").is_dir():
+        return root
+    if root.name.lower() == "game":
+        return root.parent
+    for game_dir in root.rglob("game"):
+        if game_dir.is_dir():
+            return game_dir.parent
+    return root
+
+@app.get("/", response_class=HTMLResponse)
+async def home(request: Request):
+    return templates.TemplateResponse("index.html", {"request": request})
+
+@app.get("/health")
+async def health():
+    return {"status": "ok", "service": "universal-renpy-emulator", "version": "0.1.0"}
+
+@app.post("/api/uploads")
+async def upload_game(file: UploadFile = File(...)):
+    if not file.filename:
+        raise HTTPException(400, "A filename is required.")
+    suffix = Path(file.filename).suffix.lower()
+    if suffix != ".zip":
+        raise HTTPException(400, "MVP upload currently accepts ZIP archives. Folder upload is planned for the next milestone.")
+    game_id = str(uuid4())
+    game_root = UPLOADS / game_id
+    game_root.mkdir(parents=True)
+    archive_path = game_root / "upload.zip"
+    size = 0
+    try:
+        with archive_path.open("wb") as out:
+            while chunk := await file.read(1024 * 1024):
+                size += len(chunk)
+                if size > MAX_UPLOAD_MB * 1024 * 1024:
+                    raise HTTPException(413, f"Upload exceeds the {MAX_UPLOAD_MB} MB limit.")
+                out.write(chunk)
+        extract_dir = game_root / "extracted"
+        extract_dir.mkdir()
+        try:
+            safe_extract_zip(archive_path, extract_dir)
+        except zipfile.BadZipFile:
+            raise HTTPException(400, "The uploaded file is not a valid ZIP archive.")
+        detected_root = locate_game_root(extract_dir)
+        report = analyze_game(detected_root)
+        if not report["is_renpy"]:
+            shutil.rmtree(game_root, ignore_errors=True)
+            raise HTTPException(400, "No Ren'Py game folder was found in this ZIP.")
+        report.pop("game_directory", None)
+        return {"game_id": game_id, "filename": file.filename, "size_bytes": size, "report": report}
+    except Exception:
+        if game_root.exists():
+            shutil.rmtree(game_root, ignore_errors=True)
+        raise
+    finally:
+        await file.close()
+
+
+@app.get("/api/games")
+async def list_games():
+    items = []
+    for game_root in UPLOADS.iterdir():
+        extracted = game_root / "extracted"
+        if not game_root.is_dir() or not extracted.is_dir():
+            continue
+        try:
+            report = analyze_game(locate_game_root(extracted))
+            if report["is_renpy"]:
+                report.pop("game_directory", None)
+                items.append({
+                    "game_id": game_root.name,
+                    "report": report,
+                    "has_web_build": (BUILDS / game_root.name / "index.html").is_file(),
+                })
+        except Exception:
+            continue
+    return {"games": items}
+
+@app.get("/api/games/{game_id}")
+async def get_game(game_id: str):
+    root = UPLOADS / game_id / "extracted"
+    if not root.is_dir():
+        raise HTTPException(404, "Game not found.")
+    report = analyze_game(locate_game_root(root))
+    report.pop("game_directory", None)
+    return {"game_id": game_id, "report": report}
+
+@app.post("/api/games/{game_id}/convert")
+async def convert_game(game_id: str):
+    """Invoke an explicitly configured local Ren'Py SDK; never runs game Python on the API process."""
+    sdk_value = os.getenv("RENPY_SDK", "").strip()
+    if not sdk_value:
+        raise HTTPException(503, "Ren'Py SDK is not configured. Set RENPY_SDK to a trusted, installed SDK directory.")
+    sdk = Path(sdk_value).resolve()
+    game_root = UPLOADS / game_id / "extracted"
+    if not game_root.is_dir():
+        raise HTTPException(404, "Game not found.")
+    if not sdk.is_dir():
+        raise HTTPException(503, "Configured RENPY_SDK directory does not exist.")
+    # Only accept the SDK launcher from the configured SDK directory.
+    launcher = sdk / ("renpy.exe" if os.name == "nt" else "renpy.sh")
+    if not launcher.is_file():
+        raise HTTPException(503, f"SDK launcher not found: {launcher.name}")
+    project = locate_game_root(game_root)
+    output = BUILDS / game_id
+    output.mkdir(parents=True, exist_ok=True)
+    # The SDK is trusted admin-installed software. Uploaded game files remain untrusted.
+    # This local MVP is for development only; production conversion must run in a locked-down worker.
+    command = [str(launcher), "launcher", "web_build", str(project), "--destination", str(output)]
+    try:
+        result = subprocess.run(command, cwd=str(sdk), capture_output=True, text=True, timeout=1800)
+    except subprocess.TimeoutExpired:
+        raise HTTPException(504, "Web conversion timed out after 30 minutes.")
+    if result.returncode != 0:
+        return {"status": "failed", "returncode": result.returncode,
+                "stdout": result.stdout[-6000:], "stderr": result.stderr[-6000:]}
+    return {"status": "completed", "build_id": game_id,
+            "message": "Build command completed. Confirm that the SDK produced a playable web build before publishing."}
+
+
+@app.get("/play/{game_id}", response_class=HTMLResponse)
+async def play_page(game_id: str):
+    build = BUILDS / game_id
+    if not build.is_dir():
+        raise HTTPException(404, "No web build exists for this game yet.")
+    index = build / "index.html"
+    if not index.is_file():
+        raise HTTPException(404, "Build has no index.html. The web build may have failed or used a different output layout.")
+    return HTMLResponse(f"""<!doctype html><html lang="en"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1"><title>Playing Ren'Py Game</title>
+<style>
+*{{box-sizing:border-box}}body{{margin:0;background:#090e1b;color:#eef4ff;font:15px system-ui}}
+header{{height:58px;display:flex;align-items:center;justify-content:space-between;padding:0 18px;border-bottom:1px solid #26334b}}
+a,button{{color:#b9f4df}}a{{text-decoration:none}}button{{background:#1d2b42;border:1px solid #344764;padding:9px 13px;border-radius:9px;cursor:pointer}}
+main{{height:calc(100vh - 58px);display:grid;place-items:center;padding:12px}}
+.player{{width:min(100%,1200px);height:min(100%,820px);display:flex;flex-direction:column;background:#111a2b;border:1px solid #293852;border-radius:14px;overflow:hidden}}
+.toolbar{{display:flex;justify-content:space-between;align-items:center;padding:9px 12px;color:#b9c6d9;font-size:13px}}
+iframe{{width:100%;height:100%;border:0;background:#000}}.screen{{flex:1;min-height:0;background:#000}}
+</style></head><body>
+<header><a href="/">← Game Library</a><strong>REN'PY ONLINE</strong><button onclick="document.querySelector('iframe').requestFullscreen()">Fullscreen</button></header>
+<main><section class="player"><div class="toolbar"><span>Game session</span><span>Browser runtime</span></div>
+<div class="screen"><iframe src="/builds/{game_id}/index.html" allow="fullscreen; autoplay; gamepad"></iframe></div></section></main>
+</body></html>""")
+
+@app.get("/builds/{game_id}/{asset_path:path}")
+async def build_asset(game_id: str, asset_path: str):
+    base = (BUILDS / game_id).resolve()
+    target = (base / asset_path).resolve()
+    if base not in target.parents and target != base:
+        raise HTTPException(400, "Invalid path.")
+    if not target.is_file():
+        raise HTTPException(404, "Build asset not found.")
+    return FileResponse(target)

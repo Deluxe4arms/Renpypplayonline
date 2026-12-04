@@ -1,0 +1,25 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Ren'Py Online — Game Library</title><link rel="stylesheet" href="/static/style.css">
+</head>
+<body>
+<header><a class="brand" href="/">REN'PY <span>ONLINE</span></a><div class="tag">Your visual novel arcade</div></header>
+<main>
+<section class="hero"><p class="eyebrow">YOUR VISUAL NOVEL ARCADE</p><h1>Play your games.<br><span>Right in the browser.</span></h1>
+<p class="intro">Upload a Ren'Py game ZIP, inspect compatibility, and launch a converted web build from your library.</p></section>
+<section class="panel">
+<div class="section-head"><div><h2>Add a game</h2><p class="muted">Upload a ZIP containing a Ren'Py <code>game/</code> folder.</p></div><span class="pill">MVP</span></div>
+<form id="uploadForm"><label class="drop" for="gameFile"><span class="upload-icon">＋</span><strong>Choose a game ZIP</strong><span id="fileName">Tap to browse files</span></label>
+<input id="gameFile" type="file" accept=".zip,application/zip" required>
+<button id="uploadBtn" type="submit">Upload and analyze</button></form><div id="status" role="status"></div>
+</section>
+<section class="library-section"><div class="section-head"><div><p class="eyebrow">YOUR COLLECTION</p><h2>Game library</h2></div><button class="secondary" id="refreshBtn">Refresh</button></div>
+<div id="library" class="library"><div class="empty">Loading your library…</div></div></section>
+<section id="report" class="panel hidden"><div class="section-head"><h2>Compatibility report</h2><button class="secondary" id="closeReport">Close</button></div><div id="reportContent"></div></section>
+<section class="note"><strong>Important:</strong> Uploading and analysis work locally. A game can be played here only after a successful Ren'Py web build has been created and placed in the build output. This MVP does not yet provide remote streaming.</section>
+</main>
+<footer>REN'PY ONLINE · Local development build</footer>
+<script src="/static/app.js"></script>
+</body></html>
