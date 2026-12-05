@@ -19,7 +19,7 @@ BUILDS = BASE / "data" / "builds"
 BUNDLED_BUILDS = BASE / "app" / "static" / "games"
 UPLOADS.mkdir(parents=True, exist_ok=True)
 BUILDS.mkdir(parents=True, exist_ok=True)
-MAX_UPLOAD_MB = int(os.getenv("MAX_UPLOAD_MB", "5120"))
+MAX_UPLOAD_MB = int(os.getenv("MAX_UPLOAD_MB", "5201"))
 MAX_EXTRACTED_MB = int(os.getenv("MAX_EXTRACTED_MB", "2048"))
 MAX_ARCHIVE_FILES = 100_000
 CONVERSION_LOCK = Lock()

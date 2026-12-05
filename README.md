@@ -22,7 +22,7 @@ A local-development starter for a browser-based Ren'Py game platform. It provide
 - Not every Ren'Py game can be converted: engine versions, native extensions, codecs, and game-specific code can prevent web builds.
 - Remote runtime, WebRTC streaming, user accounts, cloud saves, and production isolation are not implemented.
 
-The application-level upload limit defaults to 5120 MB (`MAX_UPLOAD_MB`); the extracted archive limit defaults to 2048 MB (`MAX_EXTRACTED_MB`). Hosting providers may impose additional request-size limits.
+The application-level upload limit defaults to 5201 MB (`MAX_UPLOAD_MB`); the extracted archive limit defaults to 2048 MB (`MAX_EXTRACTED_MB`). Hosting providers may impose additional request-size limits.
 
 ## Requirements
 - Python 3.10+
