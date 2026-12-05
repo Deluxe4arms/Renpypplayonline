@@ -1,24 +1,28 @@
 # Ren'Py Online — MVP
 
-A local-development starter for a browser-based Ren'Py game platform. It currently provides a web UI, ZIP upload, safe archive extraction, static game detection, and a compatibility inventory.
+A local-development starter for a browser-based Ren'Py game platform. It provides a web UI, Ren'Py ZIP/APK upload, safe archive extraction, game detection, compatibility inventory, and optional local web conversion.
 
 ## What works now
 - FastAPI web server, game library UI, upload center, and player shell.
-- ZIP uploads with a configurable size limit.
+- Ren'Py ZIP and APK archive uploads with configurable upload and extraction limits.
 - ZIP path-traversal and symlink checks.
 - Detects a `game/` directory.
 - Inventories common Ren'Py scripts, archives, assets, and native library files.
 - Game library listing and a dedicated browser player page for successful web builds.
 - Attempts conservative engine-version detection.
+- Optional localhost-only web conversion using a separately installed Ren'Py SDK.
 - Automated tests for analyzer, health endpoint, and upload flow.
 
 ## What is not implemented yet
-- It does not execute uploaded games.
+- It does not run APKs as Android apps; APKs are unpacked only to look for Ren'Py game data.
 - It does not unpack RPA archives.
 - It does not decompile or modify RPY/RPYC scripts.
 - It does not include Ren'Py SDK binaries.
-- Web conversion is an adapter requiring a separately installed SDK.
+- Conversion is opt-in and limited to localhost; it is not enabled on Render.
+- Not every Ren'Py game can be converted: engine versions, native extensions, codecs, and game-specific code can prevent web builds.
 - Remote runtime, WebRTC streaming, user accounts, cloud saves, and production isolation are not implemented.
+
+The application-level upload limit defaults to 5120 MB (`MAX_UPLOAD_MB`); the extracted archive limit defaults to 2048 MB (`MAX_EXTRACTED_MB`). Hosting providers may impose additional request-size limits.
 
 ## Requirements
 - Python 3.10+
@@ -52,25 +56,28 @@ Open http://127.0.0.1:8000
 pytest -q
 ```
 
-## Optional Ren'Py SDK configuration
-Copy `.env.example` to `.env`, then set `RENPY_SDK` to the absolute path of a trusted Ren'Py SDK directory. Export the variable in your shell before starting the server:
+## Enable local conversion
+
+Install the Ren'Py SDK with its web platform support, then set `RENPY_SDK` to that SDK directory and explicitly enable conversion. Only convert games you trust: the build runs game scripts. The endpoint rejects requests from non-loopback clients and requires a same-origin request.
 
 macOS/Linux:
 ```bash
 export RENPY_SDK="/absolute/path/to/renpy-sdk"
-uvicorn app.main:app --reload
+export ENABLE_LOCAL_GAME_CONVERSION=1
+uvicorn app.main:app --reload --host 127.0.0.1
 ```
 
 Windows PowerShell:
 ```powershell
 $env:RENPY_SDK="C:\\path\\to\\renpy-sdk"
-uvicorn app.main:app --reload
+$env:ENABLE_LOCAL_GAME_CONVERSION="1"
+uvicorn app.main:app --reload --host 127.0.0.1
 ```
 
-The conversion endpoint is `POST /api/games/{game_id}/convert`. The SDK must have its web platform support installed. Check the exact CLI syntax for your SDK release before using this adapter.
+After importing a ZIP or APK that contains a Ren'Py `game/` folder, select **Convert & play** in the library. APKs are not executed; Android packages may omit files needed for a web build.
 
 ## Security warning
-This MVP is intended for local development with trusted test games. Do not expose it to the public internet. The conversion endpoint invokes an installed SDK and uploaded games are untrusted code. Production conversion must run in locked-down, disposable workers with no host secrets, restricted networking, strict CPU/RAM/disk/time limits, and per-user isolation.
+This MVP is intended for local development with trusted games. Do not expose it to the public internet. Conversion invokes an installed SDK on the host. Public conversion requires locked-down, disposable workers with no host secrets, restricted networking, strict CPU/RAM/disk/time limits, and per-user isolation.
 
 ## Roadmap
 1. Direct folder upload and resumable uploads.

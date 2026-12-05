@@ -274,7 +274,7 @@ Module.preRun = Module.preRun || [ ];
 
     window.atExit = () => {
         canvas.remove();
-        reportError("The game exited unexpectedly.");
+        window.parent.postMessage({ type: "renpy-game-quit" }, window.location.origin);
     };
 
     Module.onAbort = () => {
